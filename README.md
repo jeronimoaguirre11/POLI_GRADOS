@@ -16,10 +16,11 @@ Proyecto académico, 2026. Backend en microservicios (NestJS + Prisma + PostgreS
 git clone <url-del-repositorio>
 cd <carpeta-del-repositorio>
 
-# 1. Variables de entorno
+# 1. Variables de entorno (docker-compose.yml las lee de aqui)
 cp .env.example .env
 #    Edita .env y cambia JWT_SECRET e INTERNAL_API_KEY por claves propias:
 #    openssl rand -hex 32
+#    Si no existe .env, compose usa claves de desarrollo (solo para tu equipo).
 
 # 2. Construir y levantar todo
 docker compose up --build -d
@@ -41,14 +42,17 @@ La primera vez la base de datos solo tiene el **super administrador inicial**: e
 ```
 Navegador
    │
-   ├── Frontends (nginx, puertos 5173-5181)
+   ▼
+nginx  (única puerta de entrada: puertos 3000 y 5173-5181)
+   │
+   ├── Frontends (React compilado, uno por rol)
    │
    └── API Gateway :3000  ──►  Microservicios (red interna de Docker)
-                                    │
+        REST + GraphQL              │
                                     └── PostgreSQL (una base de datos por servicio)
 ```
 
-El navegador solo habla con el **gateway**, que reenvía cada ruta al microservicio dueño (`/auth`, `/empresas`, `/postulaciones`...). Los microservicios no publican puertos hacia afuera y se comunican entre sí por nombre de servicio.
+Todo el tráfico externo entra por **nginx**, que lo reparte entre los frontends y el gateway (ver `nginx/nginx.conf`); ya está preparado para WebSockets. El navegador solo le pide datos al **gateway**, que reenvía cada ruta al microservicio dueño (`/auth`, `/empresas`, `/postulaciones`...) o los combina por **GraphQL** en `/graphql`. Los microservicios no publican puertos hacia afuera y se comunican entre sí por nombre de servicio, por rutas `/internal/*` protegidas con `x-internal-key`.
 
 ### Microservicios
 
@@ -64,7 +68,7 @@ El navegador solo habla con el **gateway**, que reenvía cada ruta al microservi
 | `docentes-service`      | 3008   | `docentes_db`      | Perfil docente y estudiantes asignados                |
 | `administracion-service`| 3009   | —                  | Super administrador: crear y activar/desactivar cuentas |
 | `auditoria-service`     | 3010   | `auditoria_db`     | Historial de acciones de los usuarios (auditoría)     |
-| `gateway`               | 3000   | —                  | Punto de entrada único, CORS y proxy                  |
+| `gateway`               | 3000   | —                  | Punto de entrada único, CORS, proxy REST y GraphQL    |
 
 ### Frontends
 
@@ -82,6 +86,41 @@ El navegador solo habla con el **gateway**, que reenvía cada ruta al microservi
 
 ---
 
+## GraphQL
+
+Además del REST, el gateway tiene una API GraphQL en **http://localhost:3000/graphql**. Con una sola petición se piden datos de varios microservicios, por ejemplo todo el panel del estudiante:
+
+```graphql
+{ panelEstudiante { perfil { codigo } postulaciones { estado } inscripcionesDiplomado { diplomado { nombre } } modalidadActual } }
+```
+
+Usa la misma cookie de sesión y las mismas reglas de cada microservicio. Operaciones disponibles, ejemplos, códigos de error y cómo agregar consultas: **[gateway/GRAPHQL.md](gateway/GRAPHQL.md)**.
+
+---
+
+## Pruebas
+
+Cada microservicio y el gateway tienen pruebas automáticas (`node --test`). No necesitan Docker ni base de datos: usan dobles de Prisma y servidores HTTP falsos.
+
+```bash
+./scripts/probar-todo.sh          # Linux, macOS o Git Bash
+.\scripts\probar-todo.ps1          # Windows (PowerShell)
+
+cd services/auth-service && npm test   # un solo proyecto
+```
+
+La prueba del gateway (`gateway/test/graphql.test.mjs`) levanta la aplicación real y prueba GraphQL de punta a punta: consultas, mutaciones, errores, auditoría y protección CSRF.
+
+## Jenkins (integración continua)
+
+`Jenkinsfile` define el pipeline: descargar el código → validar `docker-compose.yml` → **correr las pruebas** → construir todas las imágenes. Para levantar Jenkins en tu equipo:
+
+```bash
+docker compose -f docker-compose.jenkins.yml up -d --build   # http://localhost:8080
+```
+
+---
+
 ## Seguridad
 
 - **Sesión en cookie `httpOnly`** (`SameSite=Lax`): el token no es accesible desde JavaScript y no se guarda en `localStorage`. No lleva fecha de expiración, así que se borra al cerrar el navegador. El JWT, además, caduca a las 2 horas.
@@ -90,17 +129,18 @@ El navegador solo habla con el **gateway**, que reenvía cada ruta al microservi
 - **CORS solo en el gateway**, con orígenes exactos (necesario para cookies). Los microservicios no tienen CORS porque el navegador nunca los llama directamente.
 - **Microservicios y base de datos sin puertos publicados**: solo el gateway y los frontends son accesibles desde fuera.
 - **Rutas `/internal/*`** (llamadas entre servicios) protegidas con `x-internal-key` y nunca expuestas por el gateway.
-- **Secretos fuera del repositorio**: viven en `.env`, que está en `.gitignore`.
+- **Secretos fuera del repositorio**: viven en `.env`, que está en `.gitignore`; `docker-compose.yml` los lee de ahí (`JWT_SECRET`, `INTERNAL_API_KEY`, `DB_USER`, `DB_PASSWORD`).
+- **Hojas de vida verificadas**: además del tipo que declara el navegador, se revisan los primeros bytes del archivo (un archivo renombrado a `.pdf` se rechaza).
 - La cookie se marca `Secure` con `COOKIE_SECURE=true` en `auth-service`; en local va en `false` porque no hay HTTPS.
 
 ---
 
 ## Docker
 
-- **Un contenedor por servicio**, más PostgreSQL, el gateway y los 9 frontends (21 contenedores en total).
+- **Un contenedor por servicio**, más PostgreSQL, el gateway, los 9 frontends y nginx (22 contenedores en total).
 - **PostgreSQL** es una sola instancia con una base de datos por microservicio. `db-init/init-microservicios.sql` las crea la primera vez que se genera el volumen.
 - **Migraciones**: cada servicio con Prisma ejecuta `prisma migrate deploy` al arrancar.
-- **Orden de arranque**: cada servicio expone `GET /health`; el gateway espera a que todos estén sanos y los frontends esperan al gateway.
+- **Orden de arranque**: cada servicio expone `GET /health`; el gateway espera a que todos estén sanos, los frontends esperan al gateway y nginx arranca al final.
 - **Frontends**: se compilan con Vite y los sirve nginx. Las variables `VITE_*` se fijan en el momento de construir la imagen; si cambias una URL, reconstruye con `--build`.
 - **Imágenes compartidas**: `services/Dockerfile.prisma` (los 7 servicios con Prisma) y `frontends/Dockerfile` (los 9 frontends).
 - **Volúmenes**: `pgdata` (base de datos), `empresas_uploads` (imágenes de ofertas) y `postulaciones_uploads` (hojas de vida). Sobreviven a reinicios y a `docker compose down`.
@@ -184,9 +224,12 @@ La plataforma guarda un **historial de acciones**: quién hizo qué, cuándo, de
 ```
 ├─ docker-compose.yml
 ├─ k8s/                     # manifiestos de Kubernetes (ver k8s/README.md)
+├─ nginx/                    # puerta de entrada (proxy inverso)
+├─ Jenkins/ + Jenkinsfile    # integración continua
+├─ scripts/                  # probar-todo.sh / probar-todo.ps1
 ├─ .env.example
 ├─ db-init/                  # crea las bases de datos la primera vez
-├─ gateway/                  # API Gateway
+├─ gateway/                  # API Gateway (proxy REST + GraphQL, ver gateway/GRAPHQL.md)
 ├─ services/
 │  ├─ Dockerfile.prisma      # imagen compartida de los servicios con Prisma
 │  ├─ auth-service/
@@ -211,6 +254,7 @@ La plataforma guarda un **historial de acciones**: quién hizo qué, cuándo, de
 | Síntoma                                                | Qué hacer                                                                                     |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
 | Un servicio queda `unhealthy`                          | `docker compose logs <servicio> --tail 40`                                                    |
+| No puedo entrar con el super administrador             | `docker compose logs auth-service \| grep -i superadmin`: dice si se creó o por qué no (correo inválido o contraseña que no cumple la política). Solo se crea si la base no tiene ninguno |
 | `container name "/trabajo-grado-db" is already in use` | Queda un contenedor de una versión anterior: `docker rm -f trabajo-grado-db`                  |
 | Puerto ocupado (3000, 5173...)                         | Cierra lo que corra en ese puerto (por ejemplo, un `npm run dev` anterior)                    |
 | El login no "pega" o no se mantiene la sesión          | Entra por `http://localhost:5173`, no por `127.0.0.1`, y revisa que el gateway esté `healthy` |
