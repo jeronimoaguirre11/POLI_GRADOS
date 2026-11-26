@@ -3,17 +3,15 @@
 import 'dotenv/config';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
-import cookieParser from 'cookie-parser'; // lo añadimos por seguridad, para poder leer cookies firmadas en las peticiones entrantes
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  app.use(cookieParser()); // lo añadimos por seguridad, para poder leer cookies firmadas en las peticiones entrantes
-  // Permite que el gateway y los frontends (otros puertos) llamen a esta API.
+  // Lee la cookie "token" (la sesion) para que JwtAuthGuard pueda validarla.
+  app.use(cookieParser());
   // Valida y limpia automaticamente el body de cada request contra los DTO.
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-  // No sirve nada estatico: la hoja de vida solo se entrega a traves de la
-  // ruta interna autenticada por x-internal-key (ver internal.controller.ts).
-  await app.listen(process.env.PORT ?? 3004);
+  await app.listen(process.env.PORT ?? 3007);
 }
 await bootstrap();

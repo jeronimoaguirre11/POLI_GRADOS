@@ -1,6 +1,8 @@
 services:
   jenkins:
-    build: ./jenkins
+    # La carpeta se llama "Jenkins" (con mayuscula). En Linux y macOS las rutas
+    # distinguen mayusculas, asi que "./jenkins" no se encontraba.
+    build: ./Jenkins
     container_name: jenkins
     user: root
     ports:
