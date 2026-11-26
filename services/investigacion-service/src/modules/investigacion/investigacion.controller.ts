@@ -39,9 +39,12 @@ export class InvestigacionController {
     return this.investigacionService.listarPendientes(request.user);
   }
 
+  // Antes cualquier usuario con sesion (incluida una empresa u otro
+  // estudiante) podia leer cualquier propuesta conociendo su id.
   @Get(':id')
-  async obtenerUna(@Param('id') id: string) {
-    return this.investigacionService.obtenerPorId(id);
+  @Roles('ESTUDIANTE', 'COORDINADOR', 'DOCENTE')
+  async obtenerUna(@Req() request: any, @Param('id') id: string) {
+    return this.investigacionService.obtenerPorId(request.user, id);
   }
 
   @Delete(':id')

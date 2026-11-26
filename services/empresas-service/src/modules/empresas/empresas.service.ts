@@ -16,6 +16,7 @@ import { ActualizarPostulacionDto } from './dto/actualizar-postulacion.dto.js';
 import { ActualizarPerfilEmpresaDto } from './dto/actualizar-perfil-empresa.dto.js';
 import { CrearEmpresaDto } from './dto/crear-empresa.dto.js';
 import type { JwtPayload } from '../../common/guards/jwt-auth.guard.js';
+import { validarFechasConvocatoria } from '../../common/fechas.js';
 
 const TIPOS_IMAGEN_PERMITIDOS: Record<string, string> = {
   'image/png': 'png',
@@ -226,6 +227,9 @@ export class EmpresasService {
 
   async crearOferta(payload: JwtPayload, dto: CrearOfertaDto, imagen?: any) {
     this.asegurarRolEmpresa(payload);
+    // Antes de guardar la imagen: si las fechas no son validas no debe quedar
+    // un archivo huerfano en disco.
+    validarFechasConvocatoria(dto);
     const empresa = await this.obtenerEmpresaDelUsuario(payload.sub);
     const imagenUrl = await this.guardarImagenOferta(imagen);
 
@@ -405,7 +409,18 @@ export class EmpresasService {
   ) {
     this.asegurarRolEmpresa(payload);
     const empresa = await this.obtenerEmpresaDelUsuario(payload.sub);
-    await this.obtenerOfertaPropia(empresa.id, ofertaId);
+    const actual = await this.obtenerOfertaPropia(empresa.id, ofertaId);
+
+    // Se validan las fechas como quedarian despues de la edicion (las que no
+    // llegan en el formulario conservan su valor guardado).
+    validarFechasConvocatoria({
+      fechaInicioConvocatoria:
+        dto.fechaInicioConvocatoria ?? actual.fechaInicioConvocatoria,
+      fechaFinConvocatoria:
+        dto.fechaFinConvocatoria ?? actual.fechaFinConvocatoria,
+      fechaInicioPractica:
+        dto.fechaInicioPractica ?? actual.fechaInicioPractica,
+    });
 
     // undefined = "no la toques"; solo se reemplaza si llega una foto nueva.
     const imagenUrl = imagen
