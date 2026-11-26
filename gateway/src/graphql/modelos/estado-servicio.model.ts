@@ -8,6 +8,9 @@ export class EstadoServicio {
   @Field(() => Boolean)
   ok!: boolean;
 
-  @Field(() => String, { nullable: true })
-  detalle?: string;
+  @Field(() => String, {
+    nullable: true,
+    description: 'Motivo cuando ok es false (sin detalles internos de red)',
+  })
+  detalle?: string | null;
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHmac } from 'node:crypto';
-import { describirAccion, leerUsuario } from '../dist/auditoria.js';
+import { debeAuditarse, describirAccion, leerUsuario } from '../dist/auditoria.js';
 
 function firmar(datos, secreto) {
   const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -32,4 +32,23 @@ test('lee el usuario solo de un JWT valido y vigente', () => {
   assert.equal(leerUsuario(firmar({ sub: 'u1', exp: 1 }, 'secreto'), 'secreto'), undefined);
   assert.equal(leerUsuario('basura', 'secreto'), undefined);
   assert.equal(leerUsuario(undefined, 'secreto'), undefined);
+});
+
+test('las acciones de investigacion se describen como lo que realmente hacen', () => {
+  // PATCH lo usa el coordinador para evaluar; DELETE solo marca CANCELADA.
+  assert.equal(
+    describirAccion('PATCH', '/investigaciones/abc'),
+    'Evaluar investigación (aprobar o rechazar)',
+  );
+  assert.equal(describirAccion('DELETE', '/investigaciones/abc'), 'Cancelar propuesta de investigación');
+});
+
+test('decide que peticiones REST se auditan', () => {
+  assert.equal(debeAuditarse('POST', '/empresas/ofertas'), true);
+  assert.equal(debeAuditarse('GET', '/empresas/postulaciones/9/hoja-vida'), true);
+  assert.equal(debeAuditarse('GET', '/ofertas'), false);
+  // El login lo audita auth-service, que sabe que correo lo intento.
+  assert.equal(debeAuditarse('POST', '/auth/login'), false);
+  // GraphQL siempre es POST: antes cada consulta quedaba como "POST /graphql".
+  assert.equal(debeAuditarse('POST', '/graphql'), false);
 });

@@ -1,7 +1,7 @@
 {
   "name": "gateway",
   "version": "0.0.1",
-  "description": "API Gateway de POLI_GRADOS: unico punto de entrada para los 4 frontends, reenvia cada request al microservicio que corresponda",
+  "description": "API Gateway de POLI_GRADOS: unico punto de entrada para los 9 frontends; reenvia cada peticion REST a su microservicio y sirve la API GraphQL en /graphql",
   "author": "",
   "private": true,
   "license": "UNLICENSED",
