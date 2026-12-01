@@ -1,4 +1,4 @@
-FROM jenkins/jenkins:lts-jdk17
+FROM jenkins/jenkins:lts-jdk21
 USER root
 # Docker CLI + Compose: para construir las imagenes del proyecto con el
 # Docker del equipo (se monta /var/run/docker.sock en docker-compose.jenkins.yml).
