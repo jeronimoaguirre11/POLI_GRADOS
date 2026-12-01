@@ -1,16 +1,45 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { hoyEnColombia } from '../../common/fechas.js';
 
 @Injectable()
 export class OfertasService {
   constructor(private readonly prisma: PrismaService) {}
 
   // Lista publica (para cualquier usuario autenticado, tipicamente
-  // estudiantes) de las convocatorias abiertas de todas las empresas.
+  // estudiantes) de las convocatorias abiertas y vigentes de todas las
+  // empresas. Antes solo se miraba el estado, y las convocatorias vencidas
+  // seguian apareciendo (y aceptando postulaciones).
   async listarAbiertas() {
+    const hoy = hoyEnColombia();
+
     return this.prisma.oferta.findMany({
-      where: { estado: 'ABIERTA' },
+      where: {
+        estado: 'ABIERTA',
+        fechaInicioConvocatoria: { lte: hoy },
+        fechaFinConvocatoria: { gte: hoy },
+      },
       orderBy: { fechaPublicacion: 'desc' },
+      include: {
+        empresa: {
+          select: { nombreEmpresa: true, sector: true },
+        },
+      },
+    });
+  }
+
+  // Misma regla que listarAbiertas, para una sola convocatoria. Devuelve null
+  // si no existe, esta cerrada o esta fuera de sus fechas.
+  async obtenerAbierta(id: string) {
+    const hoy = hoyEnColombia();
+
+    return this.prisma.oferta.findFirst({
+      where: {
+        id,
+        estado: 'ABIERTA',
+        fechaInicioConvocatoria: { lte: hoy },
+        fechaFinConvocatoria: { gte: hoy },
+      },
       include: {
         empresa: {
           select: { nombreEmpresa: true, sector: true },
@@ -23,13 +52,15 @@ export class OfertasService {
   // reporte institucional. Selecciona solo los campos que deben aparecer en
   // el PDF y evita transferir imagenes, funciones o descripciones extensas.
   async listarActivasParaReporte() {
-    const ahora = new Date();
+    // Dia de hoy en Colombia (ver common/fechas.ts): con new Date() la
+    // convocatoria salia del reporte a las 7 pm del dia anterior a su cierre.
+    const hoy = hoyEnColombia();
 
     return this.prisma.oferta.findMany({
       where: {
         estado: 'ABIERTA',
-        fechaInicioConvocatoria: { lte: ahora },
-        fechaFinConvocatoria: { gte: ahora },
+        fechaInicioConvocatoria: { lte: hoy },
+        fechaFinConvocatoria: { gte: hoy },
       },
       orderBy: [{ fechaFinConvocatoria: 'asc' }, { fechaPublicacion: 'desc' }],
       select: {
@@ -57,12 +88,18 @@ export class OfertasService {
 
   // --- Llamado solo por postulaciones-service (rutas internas) ---
 
-  // La usa `postularse` para validar que la convocatoria exista y este
-  // ABIERTA antes de crear la postulacion.
+  // La usa `postularse` para validar que la convocatoria exista, este
+  // ABIERTA y dentro de sus fechas antes de crear la postulacion.
   async obtenerParaValidacion(id: string) {
     return this.prisma.oferta.findUnique({
       where: { id },
-      select: { id: true, estado: true, empresaId: true },
+      select: {
+        id: true,
+        estado: true,
+        empresaId: true,
+        fechaInicioConvocatoria: true,
+        fechaFinConvocatoria: true,
+      },
     });
   }
 

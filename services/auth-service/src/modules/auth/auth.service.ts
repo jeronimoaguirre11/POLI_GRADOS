@@ -9,6 +9,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import axios from 'axios';
 import * as bcrypt from 'bcrypt';
+import { isEmail } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
@@ -462,6 +463,12 @@ export class AuthService {
     });
     if (yaHaySuperadmin > 0) {
       return { creado: false, motivo: 'ya-existe' };
+    }
+
+    // El login exige un correo valido (LoginDto usa @IsEmail): con un valor
+    // como "nada" la cuenta se crearia pero nunca podria iniciar sesion.
+    if (!isEmail(email)) {
+      return { creado: false, motivo: 'email-invalido' };
     }
 
     if (

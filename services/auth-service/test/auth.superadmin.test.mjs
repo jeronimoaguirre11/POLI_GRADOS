@@ -194,6 +194,17 @@ test('el super administrador inicial respeta la configuracion y la politica', as
     ).motivo,
     'email-en-uso',
   );
+  // Era el valor de .env.example: la cuenta quedaba creada pero no podia
+  // iniciar sesion porque el login exige un correo valido.
+  assert.equal(
+    (
+      await service.asegurarSuperadminInicial({
+        SUPERADMIN_EMAIL: 'nada',
+        SUPERADMIN_PASSWORD: 'Admin12345',
+      })
+    ).motivo,
+    'email-invalido',
+  );
 });
 
 test('no existe ninguna forma de crear otro super administrador', () => {

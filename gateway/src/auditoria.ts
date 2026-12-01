@@ -7,7 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 // cuerpo de la peticion (contrasenas, formularios): solo quien, que, cuando,
 // desde donde y el resultado.
 
-interface UsuarioToken {
+export interface UsuarioToken {
   sub?: string;
   email?: string;
   rol?: string;
@@ -51,9 +51,11 @@ const ACCIONES: Array<[string, string, string]> = [
   ['POST', '/diplomados/:id/inscripciones', 'Inscribirse a diplomado'],
   ['DELETE', '/diplomados/:id/inscripciones', 'Cancelar inscripción a diplomado'],
 
-  ['POST', '/investigaciones', 'Registrar investigación'],
-  ['PATCH', '/investigaciones/:id', 'Editar investigación'],
-  ['DELETE', '/investigaciones/:id', 'Eliminar investigación'],
+  ['POST', '/investigaciones', 'Proponer investigación'],
+  // PATCH lo usa el coordinador para aprobar o rechazar (no edita la
+  // propuesta) y DELETE la marca como CANCELADA (no la borra).
+  ['PATCH', '/investigaciones/:id', 'Evaluar investigación (aprobar o rechazar)'],
+  ['DELETE', '/investigaciones/:id', 'Cancelar propuesta de investigación'],
 ];
 
 const METODOS_QUE_MODIFICAN = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -101,56 +103,94 @@ export function leerUsuario(token: string | undefined, secreto: string | undefin
   }
 }
 
-export function crearMiddlewareAuditoria() {
-  const destino = process.env.AUDITORIA_SERVICE_URL;
-  const secreto = process.env.JWT_SECRET;
-  const claveInterna = process.env.INTERNAL_API_KEY ?? '';
-  let avisoMostrado = false;
+// Quien hace la peticion, segun la cookie de sesion (undefined si no hay
+// sesion valida).
+export function usuarioDeLaPeticion(cabeceraCookie: string | undefined) {
+  return leerUsuario(leerCookie(cabeceraCookie, 'token'), process.env.JWT_SECRET);
+}
 
+// El gateway es la puerta de entrada: la IP es la de la conexion. No se usa
+// x-forwarded-for del cliente porque cualquiera podria inventarla.
+export function ipDeLaConexion(direccion: string | undefined) {
+  return direccion?.replace(/^::ffff:/, '') || undefined;
+}
+
+interface DatosEvento {
+  usuario?: UsuarioToken;
+  metodo: string;
+  ruta: string;
+  estado: number;
+  ip?: string;
+  // Texto legible. Si no se da, se busca en ACCIONES.
+  accion?: string;
+}
+
+let avisoMostrado = false;
+
+// Envia un evento a auditoria-service. Sin await: la auditoria nunca debe
+// frenar ni tumbar la peticion. La usan el middleware (rutas REST) y el
+// cliente HTTP de GraphQL (mutaciones).
+export function registrarEvento(datos: DatosEvento) {
+  const destino = process.env.AUDITORIA_SERVICE_URL;
+  if (!destino) return;
+
+  const ruta = datos.ruta.split('?')[0];
+  const evento = {
+    usuarioId: datos.usuario?.sub,
+    email: datos.usuario?.email,
+    rol: datos.usuario?.rol,
+    accion: datos.accion ?? describirAccion(datos.metodo, ruta) ?? `${datos.metodo} ${ruta}`,
+    metodo: datos.metodo,
+    ruta: ruta.slice(0, 300),
+    servicio: ruta.split('/')[1] || 'gateway',
+    estado: datos.estado,
+    exito: datos.estado < 400,
+    ip: datos.ip?.slice(0, 64),
+  };
+
+  fetch(`${destino}/internal/eventos`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-internal-key': process.env.INTERNAL_API_KEY ?? '',
+    },
+    body: JSON.stringify(evento),
+  }).catch((error: Error) => {
+    if (!avisoMostrado) {
+      avisoMostrado = true;
+      console.warn(`[auditoria] No se pudo registrar el evento: ${error.message}`);
+    }
+  });
+}
+
+// Decide si una peticion que pasa por el proxy REST se audita.
+export function debeAuditarse(metodo: string, ruta: string) {
+  // El inicio de sesion lo registra auth-service (sabe quien lo intento).
+  if (ruta === '/auth/login') return false;
+  // GraphQL siempre llega por POST, incluso para consultas de solo lectura:
+  // antes cada consulta quedaba en el historial como "POST /graphql". Las
+  // mutaciones de GraphQL se auditan una por una desde el cliente HTTP de
+  // GraphQL (graphql/servicios/cliente-servicios.service.ts), con la accion
+  // real y el resultado real.
+  if (ruta === '/graphql') return false;
+  // Acciones que modifican datos y descargas sensibles.
+  return METODOS_QUE_MODIFICAN.has(metodo) || describirAccion(metodo, ruta) !== undefined;
+}
+
+export function crearMiddlewareAuditoria() {
   return (req: Request, res: Response, next: NextFunction) => {
     const metodo = req.method.toUpperCase();
     const ruta = (req.originalUrl ?? req.url).split('?')[0];
-    const descripcion = describirAccion(metodo, ruta);
 
-    // Se anotan las acciones que modifican datos y las descargas sensibles.
-    // El inicio de sesion lo registra auth-service (sabe quien lo intento).
-    const registrar =
-      destino &&
-      ruta !== '/auth/login' &&
-      (METODOS_QUE_MODIFICAN.has(metodo) || descripcion !== undefined);
+    if (!process.env.AUDITORIA_SERVICE_URL || !debeAuditarse(metodo, ruta)) {
+      return next();
+    }
 
-    if (!registrar) return next();
-
-    const usuario = leerUsuario(leerCookie(req.headers.cookie, 'token'), secreto);
-    // El gateway es la puerta de entrada: la IP es la de la conexion. No se
-    // usa x-forwarded-for del cliente porque cualquiera podria inventarla.
-    const ip = req.socket.remoteAddress?.replace(/^::ffff:/, '') || undefined;
+    const usuario = usuarioDeLaPeticion(req.headers.cookie);
+    const ip = ipDeLaConexion(req.socket.remoteAddress);
 
     res.on('finish', () => {
-      const evento = {
-        usuarioId: usuario?.sub,
-        email: usuario?.email,
-        rol: usuario?.rol,
-        accion: descripcion ?? `${metodo} ${ruta}`,
-        metodo,
-        ruta: ruta.slice(0, 300),
-        servicio: ruta.split('/')[1] || 'gateway',
-        estado: res.statusCode,
-        exito: res.statusCode < 400,
-        ip: ip?.slice(0, 64),
-      };
-
-      // Sin await: la auditoria nunca debe frenar ni tumbar la peticion.
-      fetch(`${destino}/internal/eventos`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-internal-key': claveInterna },
-        body: JSON.stringify(evento),
-      }).catch((error: Error) => {
-        if (!avisoMostrado) {
-          avisoMostrado = true;
-          console.warn(`[auditoria] No se pudo registrar el evento: ${error.message}`);
-        }
-      });
+      registrarEvento({ usuario, metodo, ruta, estado: res.statusCode, ip });
     });
 
     next();

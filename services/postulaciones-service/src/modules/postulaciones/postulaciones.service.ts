@@ -13,6 +13,8 @@ import axios from 'axios';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ActualizarPostulacionInternaDto } from './dto/actualizar-postulacion-interna.dto.js';
 import type { JwtPayload } from '../../common/guards/jwt-auth.guard.js';
+import { hoyEnColombia } from '../../common/fechas.js';
+import { coincideFirma } from '../../common/tipo-archivo.js';
 
 const TIPOS_HOJA_VIDA_PERMITIDOS: Record<string, string> = {
   'application/pdf': 'pdf',
@@ -42,6 +44,9 @@ interface OfertaInterna {
   id: string;
   estado: string;
   empresaId: string;
+  // Llegan como texto ISO desde empresas-service.
+  fechaInicioConvocatoria?: string;
+  fechaFinConvocatoria?: string;
 }
 
 interface OfertaResumen {
@@ -159,6 +164,13 @@ export class PostulacionesService {
         'La hoja de vida no puede pesar mas de 5MB',
       );
     }
+    // El mimetype lo declara el cliente; la firma del archivo no se puede
+    // falsificar tan facil (ver common/tipo-archivo.ts).
+    if (!coincideFirma(archivo.buffer, extension)) {
+      throw new BadRequestException(
+        'El archivo no es un PDF o Word valido',
+      );
+    }
 
     await fs.mkdir(this.directorioHojasVida, { recursive: true });
     const nombreArchivo = `${randomUUID()}.${extension}`;
@@ -170,18 +182,47 @@ export class PostulacionesService {
     return `/uploads/hojas-vida/${nombreArchivo}`;
   }
 
-  // helper nuevo
+  // Traduce el id del perfil de estudiante al id de su usuario (el que usan
+  // diplomado-service e investigacion-service).
   private async obtenerUsuarioIdDeEstudiante(
     estudianteId: string,
   ): Promise<string | null> {
+    let data: Array<{ usuarioId?: string }>;
     try {
-      const { data } = await axios.get(
+      ({ data } = await axios.get(
         this.urlEstudiantes(`/internal/estudiantes/lote?ids=${estudianteId}`),
         { headers: this.headersInternos() },
-      );
-      return data[0]?.usuarioId ?? null;
+      ));
     } catch {
-      return null;
+      // Antes devolvia null y la seleccion seguia SIN revisar diplomado ni
+      // investigacion. Si no se puede verificar, no se selecciona.
+      throw new ServiceUnavailableException(
+        'No se pudo verificar el estado del estudiante. Intenta de nuevo en unos minutos.',
+      );
+    }
+    return data[0]?.usuarioId ?? null;
+  }
+
+  // Una convocatoria acepta postulaciones si esta ABIERTA y hoy (hora de
+  // Colombia) esta entre su fecha de inicio y su fecha de fin, ambas
+  // incluidas.
+  private asegurarConvocatoriaVigente(oferta: OfertaInterna) {
+    if (oferta.estado !== 'ABIERTA') {
+      throw new ConflictException('Esta convocatoria ya no esta abierta');
+    }
+
+    const hoy = hoyEnColombia();
+    if (
+      oferta.fechaFinConvocatoria &&
+      new Date(oferta.fechaFinConvocatoria) < hoy
+    ) {
+      throw new ConflictException('Esta convocatoria ya cerro');
+    }
+    if (
+      oferta.fechaInicioConvocatoria &&
+      new Date(oferta.fechaInicioConvocatoria) > hoy
+    ) {
+      throw new ConflictException('Esta convocatoria todavia no esta abierta');
     }
   }
 
@@ -189,10 +230,7 @@ export class PostulacionesService {
     this.asegurarRolEstudiante(payload);
     const estudiante = await this.obtenerEstudianteDelUsuario(payload.sub);
     const oferta = await this.obtenerOfertaParaValidar(ofertaId);
-
-    if (oferta.estado !== 'ABIERTA') {
-      throw new ConflictException('Esta convocatoria ya no esta abierta');
-    }
+    this.asegurarConvocatoriaVigente(oferta);
 
     const hojaVidaUrl = await this.guardarHojaVida(hojaVida);
 
@@ -427,17 +465,19 @@ export class PostulacionesService {
       const usuarioId = await this.obtenerUsuarioIdDeEstudiante(
         postulacion.estudianteId,
       );
+      if (!usuarioId) {
+        throw new NotFoundException(
+          'El estudiante de esta postulacion ya no tiene perfil',
+        );
+      }
 
-      if (usuarioId && (await this.estaComprometidoEnDiplomado(usuarioId))) {
+      if (await this.estaComprometidoEnDiplomado(usuarioId)) {
         throw new ConflictException(
           'Este estudiante ya esta inscrito en un diplomado este semestre, no puede ser seleccionado para practicas.',
         );
       }
 
-      if (
-        usuarioId &&
-        (await this.estaComprometidoEnInvestigacion(usuarioId))
-      ) {
+      if (await this.estaComprometidoEnInvestigacion(usuarioId)) {
         throw new ConflictException(
           'Este estudiante ya tiene una investigacion aprobada este semestre, no puede ser seleccionado para practicas.',
         );

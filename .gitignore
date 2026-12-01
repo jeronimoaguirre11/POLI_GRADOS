@@ -4,6 +4,11 @@ Claude outputs/
 cookies.txt
 .env
 
+# Archivos que genera TypeScript al compilar (cache de compilacion
+# incremental). Cada equipo los genera solos; si se suben, un tsbuildinfo
+# viejo puede hacer que tsc crea que no hay nada que compilar.
+*.tsbuildinfo
+
 # Basura comun de SO/editor.
 .DS_Store
 Thumbs.db

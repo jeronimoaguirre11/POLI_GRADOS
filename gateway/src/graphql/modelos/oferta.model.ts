@@ -1,8 +1,6 @@
 import { Field, ID, Int, ObjectType } from '@nestjs/graphql';
 
-@ObjectType({
-  description: 'Datos básicos de la empresa que publica la oferta',
-})
+@ObjectType({ description: 'Datos basicos de la empresa que publica la oferta' })
 export class EmpresaResumen {
   @Field(() => String)
   nombreEmpresa!: string;
@@ -11,7 +9,9 @@ export class EmpresaResumen {
   sector?: string | null;
 }
 
-@ObjectType({ description: 'Oferta de práctica publicada por una empresa' })
+// Las fechas viajan como texto ISO (2026-11-27T00:00:00.000Z), igual que en
+// las respuestas REST.
+@ObjectType({ description: 'Convocatoria de practica publicada por una empresa' })
 export class Oferta {
   @Field(() => ID)
   id!: string;
@@ -25,10 +25,17 @@ export class Oferta {
   @Field(() => String, { nullable: true })
   descripcion?: string | null;
 
-  @Field(() => String, { nullable: true })
+  @Field(() => String, {
+    nullable: true,
+    description:
+      'TECNOLOGIA_AGROPECUARIA, ADMINISTRACION_EMPRESAS_AGROPECUARIAS o INGENIERO_AGROPECUARIO',
+  })
   perfilBuscado?: string | null;
 
-  @Field(() => String, { nullable: true })
+  @Field(() => String, {
+    nullable: true,
+    description: 'CONTRATO_SENA, CONVENIO o VOLUNTARIA',
+  })
   modalidadContratacion?: string | null;
 
   @Field(() => String, { nullable: true })
@@ -37,7 +44,6 @@ export class Oferta {
   @Field(() => String, { nullable: true })
   funciones?: string | null;
 
-  // Las fechas llegan como texto ISO (2026-11-27T00:00:00.000Z).
   @Field(() => String, { nullable: true })
   fechaInicioConvocatoria?: string | null;
 

@@ -100,11 +100,18 @@ export class InvestigacionService {
     });
   }
 
-  async obtenerPorId(id: string) {
+  // Coordinadores y docentes pueden ver cualquier propuesta; un estudiante
+  // solo las suyas. Para un estudiante, la propuesta ajena responde igual que
+  // una inexistente (404) y asi no revela que ese id existe.
+  async obtenerPorId(payload: JwtPayload, id: string) {
     const investigacion = await this.prisma.investigacion.findUnique({
       where: { id },
     });
-    if (!investigacion) {
+    const esPropia = investigacion?.estudianteId === payload.sub;
+    const puedeVerTodas =
+      payload.rol === 'COORDINADOR' || payload.rol === 'DOCENTE';
+
+    if (!investigacion || (!esPropia && !puedeVerTodas)) {
       throw new NotFoundException('Investigacion no encontrada');
     }
     return investigacion;
