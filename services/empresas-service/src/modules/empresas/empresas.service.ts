@@ -5,8 +5,10 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import axios from 'axios';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -25,6 +27,11 @@ const TIPOS_IMAGEN_PERMITIDOS: Record<string, string> = {
 };
 
 const TAMANO_MAXIMO_IMAGEN = 3 * 1024 * 1024; // 3MB
+
+// Respuestas de postulaciones-service que le explican algo a la empresa. El
+// resto (por ejemplo un 401 por la clave interna) es un fallo entre servicios
+// y no debe llegarle como si fuera un problema de su sesion.
+const ESTADOS_PARA_LA_EMPRESA = [400, 404, 409, 503];
 
 interface PostulacionInterna {
   id: string;
@@ -128,7 +135,7 @@ export class EmpresasService {
       if (error?.response?.status === 404) {
         throw new NotFoundException('Postulacion no encontrada');
       }
-      throw error;
+      throw this.traducirErrorDePostulaciones(error);
     }
   }
 
@@ -345,18 +352,46 @@ export class EmpresasService {
     // La postulacion solo se puede tocar si su oferta pertenece a esta empresa.
     await this.obtenerOfertaPropia(empresa.id, postulacion.ofertaId);
 
-    const { data } = await axios.patch(
-      this.urlPostulaciones(`/internal/${postulacionId}`),
-      {
-        ...(dto.estado !== undefined && { estado: dto.estado }),
-        ...(dto.observacionesEmpresa !== undefined && {
-          observacionesEmpresa: dto.observacionesEmpresa.trim() || null,
-        }),
-      },
-      { headers: this.headersInternos() },
-    );
+    try {
+      const { data } = await axios.patch(
+        this.urlPostulaciones(`/internal/${postulacionId}`),
+        {
+          ...(dto.estado !== undefined && { estado: dto.estado }),
+          ...(dto.observacionesEmpresa !== undefined && {
+            observacionesEmpresa: dto.observacionesEmpresa.trim() || null,
+          }),
+        },
+        { headers: this.headersInternos() },
+      );
 
-    return data;
+      return data;
+    } catch (error) {
+      throw this.traducirErrorDePostulaciones(error);
+    }
+  }
+
+  // Conserva el status y el mensaje de postulaciones-service (por ejemplo, el
+  // 409 de un estudiante que ya esta en un diplomado) en lugar de convertirlos
+  // en un 500 sin explicacion.
+  private traducirErrorDePostulaciones(error: unknown) {
+    if (!axios.isAxiosError(error)) return error;
+
+    if (!error.response) {
+      return new ServiceUnavailableException(
+        'No fue posible comunicarse con postulaciones-service. Intenta de nuevo en unos minutos.',
+      );
+    }
+
+    const { status, data } = error.response;
+    if (!ESTADOS_PARA_LA_EMPRESA.includes(status)) return error;
+
+    return new HttpException(
+      {
+        statusCode: status,
+        message: data?.message ?? 'No se pudo gestionar la postulacion',
+      },
+      status,
+    );
   }
 
   async obtenerHojaVida(payload: JwtPayload, postulacionId: string) {
