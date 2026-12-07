@@ -123,6 +123,8 @@ services:
       <<: *secrets
       PORT: 3004
       DATABASE_URL: postgresql://${DB_USER:-admin}:${DB_PASSWORD:-admin123}@postgres:5432/postulaciones_db?schema=public
+      FRONTEND_ESTUDIANTES_URL: http://localhost:5175
+      FRONTEND_POSTULACIONES_URL: http://localhost:5176
       EMPRESAS_SERVICE_URL: http://empresas-service:3002
       ESTUDIANTES_SERVICE_URL: http://estudiantes-service:3003
       DIPLOMADO_SERVICE_URL: http://diplomado-service:3006

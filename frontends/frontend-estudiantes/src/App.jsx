@@ -2,6 +2,7 @@ import { useState } from "react";
 import ProtectedRoute from "./components/ProtectedRoute.jsx";
 import EditarPerfil from "./pages/Dashboard/EditarPerfil.jsx";
 import { obtenerSesion, cerrarSesion } from "./api/sesion.js";
+import NotificacionPostulacion from "../../shared/NotificacionPostulacion.jsx";
 import "./pages/Dashboard/Dashboard-Estudiante.css";
 
 const AUTH_APP_URL =
@@ -78,6 +79,9 @@ function AppShell({ sesionInicial }) {
       </header>
 
       <main className="dashboard-main">
+        <NotificacionPostulacion onVer={() => {
+          window.location.href = `${POSTULACIONES_APP_URL}/?vista=mis`;
+        }} />
         {mostrarPerfil ? (
           <EditarPerfil
             usuario={usuario}
