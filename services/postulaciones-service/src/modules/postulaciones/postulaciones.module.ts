@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PostulacionesController } from './postulaciones.controller.js';
 import { InternalController } from './internal.controller.js';
 import { PostulacionesService } from './postulaciones.service.js';
+import { NotificacionesPostulacionService } from './notificaciones-postulacion.service.js';
 
 @Module({
   imports: [
@@ -11,6 +12,6 @@ import { PostulacionesService } from './postulaciones.service.js';
     }),
   ],
   controllers: [PostulacionesController, InternalController],
-  providers: [PostulacionesService],
+  providers: [PostulacionesService, NotificacionesPostulacionService],
 })
 export class PostulacionesModule {}

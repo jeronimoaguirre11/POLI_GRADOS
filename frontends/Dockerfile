@@ -4,6 +4,7 @@ ARG APP
 COPY ${APP}/package*.json ./
 RUN npm ci
 COPY ${APP}/ ./
+COPY shared/ /shared/
 ARG VITE_API_URL
 ARG VITE_AUTH_APP_URL
 ARG VITE_EMPRESAS_APP_URL
