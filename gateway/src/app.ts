@@ -1,3 +1,5 @@
+import type { Server } from 'node:http';
+import { Socket } from 'node:net';
 import { NestFactory } from '@nestjs/core';
 import express from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
@@ -49,6 +51,19 @@ export async function crearApp() {
       }),
     );
   }
+
+  const proxyNotificaciones = createProxyMiddleware({
+    target: process.env.POSTULACIONES_SERVICE_URL,
+    changeOrigin: true,
+  });
+  const http: Server = app.getHttpServer();
+  http.on('upgrade', (req, socket, head) => {
+    if (req.url === '/postulaciones/notificaciones' && socket instanceof Socket) {
+      proxyNotificaciones.upgrade(req, socket, head);
+    } else {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+    }
+  });
 
   return app;
 }

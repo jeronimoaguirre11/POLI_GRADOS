@@ -15,6 +15,7 @@ import { ActualizarPostulacionInternaDto } from './dto/actualizar-postulacion-in
 import type { JwtPayload } from '../../common/guards/jwt-auth.guard.js';
 import { hoyEnColombia } from '../../common/fechas.js';
 import { coincideFirma } from '../../common/tipo-archivo.js';
+import { NotificacionesPostulacionService } from './notificaciones-postulacion.service.js';
 
 const TIPOS_HOJA_VIDA_PERMITIDOS: Record<string, string> = {
   'application/pdf': 'pdf',
@@ -66,7 +67,10 @@ export class PostulacionesService {
     'hojas-vida',
   );
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificaciones: NotificacionesPostulacionService,
+  ) {}
 
   private asegurarRolEstudiante(payload: JwtPayload) {
     if (payload.rol !== 'ESTUDIANTE') {
@@ -100,11 +104,12 @@ export class PostulacionesService {
   // usuarioId del token contra estudiantes-service.
   private async obtenerEstudianteDelUsuario(
     usuarioId: string,
+    signal?: AbortSignal,
   ): Promise<EstudianteInterno> {
     try {
       const { data } = await axios.get(
         this.urlEstudiantes(`/internal/estudiantes/por-usuario/${usuarioId}`),
-        { headers: this.headersInternos() },
+        { headers: this.headersInternos(), signal },
       );
       return data;
     } catch (error: any) {
@@ -115,6 +120,10 @@ export class PostulacionesService {
       }
       throw error;
     }
+  }
+
+  async obtenerIdEstudiante(usuarioId: string, signal: AbortSignal) {
+    return (await this.obtenerEstudianteDelUsuario(usuarioId, signal)).id;
   }
 
   private async obtenerOfertaParaValidar(
@@ -484,21 +493,34 @@ export class PostulacionesService {
       }
     }
     try {
-      return await this.prisma.postulacion.update({
-        where: { id },
-        data: {
-          ...(dto.estado !== undefined && { estado: dto.estado }),
-          ...(dto.observacionesEmpresa !== undefined && {
-            observacionesEmpresa: dto.observacionesEmpresa,
-          }),
-        },
-        select: {
-          id: true,
-          estado: true,
-          observacionesEmpresa: true,
-          updatedAt: true,
-        },
+      const data = {
+        estado: dto.estado,
+        observacionesEmpresa: dto.observacionesEmpresa,
+      };
+      const select = { id: true, estado: true, observacionesEmpresa: true, updatedAt: true } as const;
+      const resultado = await this.prisma.$transaction(async (tx) => {
+        if (dto.estado !== undefined) {
+          // La condición se evalúa en la escritura para que dos peticiones
+          // simultáneas con el mismo estado emitan un solo cambio.
+          const [cambio] = await tx.postulacion.updateManyAndReturn({
+            where: { id, estado: { not: dto.estado } },
+            data,
+            select: { ...select, estudianteId: true },
+          });
+          if (cambio) {
+            const { estudianteId, ...postulacion } = cambio;
+            return { postulacion, estudianteId };
+          }
+        }
+        const postulacion = await tx.postulacion.update({
+          where: { id }, data: { observacionesEmpresa: dto.observacionesEmpresa }, select,
+        });
+        return { postulacion, estudianteId: null };
       });
+      if (resultado.estudianteId) {
+        this.notificaciones.publicar(resultado.estudianteId, id, resultado.postulacion.estado);
+      }
+      return resultado.postulacion;
     } catch (error: any) {
       if (error?.code === 'P2025') {
         throw new NotFoundException('Postulacion no encontrada');

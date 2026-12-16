@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   cancelarPostulacion,
   listarOfertasAbiertas,
   misPostulaciones,
   postularse,
 } from "../api/ofertas.js";
+import NotificacionPostulacion, { ETIQUETAS_ESTADO } from "../../../shared/NotificacionPostulacion.jsx";
 import "./Convocatorias-Disponibles.css";
 
 const PERFILES_BUSCADOS = [
@@ -21,14 +22,6 @@ const MODALIDADES_CONTRATACION = [
   { value: "CONVENIO", label: "Convenio" },
   { value: "VOLUNTARIA", label: "Voluntaria" },
 ];
-
-const ETIQUETAS_ESTADO = {
-  PENDIENTE: "Pendiente",
-  EN_REVISION: "En revisión",
-  PRESELECCIONADO: "Preseleccionado",
-  RECHAZADO: "Rechazado",
-  SELECCIONADO: "Seleccionado",
-};
 
 function etiquetaPerfil(valor) {
   return PERFILES_BUSCADOS.find((p) => p.value === valor)?.label ?? valor;
@@ -225,20 +218,25 @@ function ListaMisPostulaciones({ postulaciones, onCancelar, cancelandoId }) {
 }
 
 export default function ConvocatoriasDisponibles({ onVolver }) {
-  const [vista, setVista] = useState("disponibles");
+  const [vista, setVista] = useState(() =>
+    new URLSearchParams(window.location.search).get("vista") === "mis" ? "mis" : "disponibles",
+  );
   const [ofertas, setOfertas] = useState(null);
   const [postulaciones, setPostulaciones] = useState(null);
   const [error, setError] = useState(null);
   const [postulandoId, setPostulandoId] = useState(null);
   const [cancelandoId, setCancelandoId] = useState(null);
 
-  async function cargarPostulaciones() {
+  const ultimaConsulta = useRef(0);
+  const cargarPostulaciones = useCallback(async () => {
+    const consulta = ++ultimaConsulta.current;
     try {
-      setPostulaciones(await misPostulaciones());
+      const datos = await misPostulaciones();
+      if (consulta === ultimaConsulta.current) setPostulaciones(datos);
     } catch {
-      setPostulaciones([]);
+      if (consulta === ultimaConsulta.current) setPostulaciones((previas) => previas ?? []);
     }
-  }
+  }, []);
 
   useEffect(() => {
     let activo = true;
@@ -254,18 +252,13 @@ export default function ConvocatoriasDisponibles({ onVolver }) {
         }
       });
 
-    misPostulaciones()
-      .then((data) => {
-        if (activo) setPostulaciones(data);
-      })
-      .catch(() => {
-        if (activo) setPostulaciones([]);
-      });
+    cargarPostulaciones();
 
     return () => {
       activo = false;
+      ultimaConsulta.current++;
     };
-  }, []);
+  }, [cargarPostulaciones]);
 
   const idsPostulados = new Set((postulaciones ?? []).map((p) => p.ofertaId));
 
@@ -326,6 +319,7 @@ export default function ConvocatoriasDisponibles({ onVolver }) {
         </button>
       </div>
 
+      <NotificacionPostulacion onActualizar={cargarPostulaciones} onVer={() => setVista("mis")} />
       {error && <p className="convocatoria-error">{error}</p>}
 
       {vista === "disponibles" ? (
